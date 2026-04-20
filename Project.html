@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quizzly</title>
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: url('https://images.unsplash.com/photo-1523580494863-6f3031224c94') no-repeat center center fixed;
+  background-size: cover;
+  color: #e2e8f0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  margin: 0;
+}
+.container {
+  width: 90%;
+  max-width: 600px;
+  height: 85vh;
+  background: rgba(30,41,59,0.85);
+  backdrop-filter: blur(8px);
+  padding: 20px;
+  border-radius: 12px;
+  position: relative;
+  overflow-y: auto;
+}
+h1 { text-align: center; }
+.btn {
+  display: block;
+  width: 100%;
+  margin: 10px 0;
+  padding: 10px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  background: #334155;
+  color: white;
+}
+.btn:hover { background: #475569; }
+.correct { background: #16a34a !important; }
+.wrong { background: #dc2626 !important; }
+#next-btn, #skip-btn { display: none; }
+#timer { text-align: right; }
+.progress { height: 8px; background: #334155; border-radius: 4px; overflow: hidden; margin-bottom: 10px; }
+.progress-bar { height: 100%; background: #22c55e; width: 0%; }
+#toggle-icon { position: absolute; top: 15px; right: 15px; cursor: pointer; }
+#score { margin-top: 5px; text-align: right; }
+.disabled { background: #555 !important; cursor: not-allowed; }
+input { width: 100%; padding: 8px; margin: 5px 0; border-radius: 6px; border: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div id="toggle-icon">⚙️</div>
+  <h1>Quizzly</h1>
+
+  <div id="quiz-mode">
+    <div id="timer">Time: 10</div>
+    <div id="score">Points: 0</div>
+    <div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+    <div id="question"></div>
+    <div id="answer-buttons"></div>
+    <button id="skip-btn" class="btn">Skip (20 pts)</button>
+    <button id="next-btn" class="btn">Next</button>
+  </div>
+
+  <div id="teacher-mode" style="display:none;">
+    <h3>Add Question</h3>
+    <input id="q-input" placeholder="Enter question">
+    <input class="opt" placeholder="Option 1">
+    <input class="opt" placeholder="Option 2">
+    <input class="opt" placeholder="Option 3">
+    <input class="opt" placeholder="Option 4">
+    <input id="correct-index" type="number" min="1" max="4" placeholder="Correct option (1-4)">
+    <button class="btn" id="add-question">Add Question</button>
+
+    <h3>Set Timer Per Question</h3>
+    <input id="min-input" type="number" placeholder="Minutes" min="0">
+    <input id="sec-input" type="number" placeholder="Seconds" min="0" max="59">
+    <button class="btn" id="set-time">Set Time</button>
+
+    <h3>Questions</h3>
+    <div id="question-list"></div>
+  </div>
+</div>
+
+<script>
+const defaultQuestions = [
+  {
+    question: "What is the capital of Paris?",
+    answers: [
+      { text: "Paris", correct: true },
+      { text: "Berlin", correct: false },
+      { text: "Madrid", correct: false },
+      { text: "Rome", correct: false }
+    ]
+  },
+  {
+    question: "Which language runs in a web browser?",
+    answers: [
+      { text: "Java", correct: false },
+      { text: "C", correct: false },
+      { text: "Python", correct: false },
+      { text: "JavaScript", correct: true }
+    ]
+  },
+  {
+    question: "What does CSS stand for?",
+    answers: [
+      { text: "Central Style Sheets", correct: false },
+      { text: "Cascading Style Sheets", correct: true },
+      { text: "Computer Style Sheets", correct: false },
+      { text: "Creative Style Sheets", correct: false }
+    ]
+  }
+];
+
+let questions = JSON.parse(localStorage.getItem("questions")) || defaultQuestions;
+let questionTime = parseInt(localStorage.getItem("questionTime")) || 10;
+
+const questionEl = document.getElementById("question");
+const answerButtons = document.getElementById("answer-buttons");
+const nextBtn = document.getElementById("next-btn");
+const skipBtn = document.getElementById("skip-btn");
+const scoreEl = document.getElementById("score");
+const progressBar = document.getElementById("progress-bar");
+const timerEl = document.getElementById("timer");
+const toggleIcon = document.getElementById("toggle-icon");
+const quizMode = document.getElementById("quiz-mode");
+const teacherMode = document.getElementById("teacher-mode");
+
+let currentQuestionIndex = 0;
+let score = 0;
+let timeLeft = questionTime;
+let timer;
+
+function startQuiz(resetScore=false){
+  currentQuestionIndex = 0;
+  if(resetScore) score = 0;
+  updateScore();
+  showQuestion();
+}
+
+function showQuestion(){
+  resetState();
+  startTimer();
+  let q = questions[currentQuestionIndex];
+  questionEl.innerText = (currentQuestionIndex+1)+"/"+questions.length+". "+q.question;
+
+  q.answers.forEach(a=>{
+    const btn = document.createElement("button");
+    btn.innerText = a.text;
+    btn.classList.add("btn");
+    if(a.correct) btn.dataset.correct = true;
+    btn.onclick = selectAnswer;
+    answerButtons.appendChild(btn);
+  });
+
+  updateProgress();
+  updateSkip();
+}
+
+function updateScore(){ scoreEl.innerText = "Points: " + score; }
+
+function updateSkip(){
+  skipBtn.style.display = "block";
+  if(score >= 20){ skipBtn.classList.remove("disabled"); skipBtn.disabled=false; }
+  else { skipBtn.classList.add("disabled"); skipBtn.disabled=true; }
+}
+
+function resetState(){
+  clearInterval(timer);
+  nextBtn.style.display="none";
+  skipBtn.style.display="none";
+  answerButtons.innerHTML="";
+  timeLeft = questionTime;
+  timerEl.innerText="Time: "+timeLeft;
+}
+
+function startTimer(){
+  timer=setInterval(()=>{
+    timeLeft--;
+    timerEl.innerText="Time: "+timeLeft;
+    if(timeLeft<=0){ clearInterval(timer); autoSelect(); }
+  },1000);
+}
+
+function selectAnswer(e){
+  clearInterval(timer);
+  if(e.target.dataset.correct === "true") score += 4;
+  updateScore();
+
+  Array.from(answerButtons.children).forEach(btn=>{
+    if(btn.dataset.correct==="true") btn.classList.add("correct");
+    else btn.classList.add("wrong");
+    btn.disabled=true;
+  });
+
+  nextBtn.style.display="block";
+}
+
+function autoSelect(){
+  Array.from(answerButtons.children).forEach(btn=>{
+    if(btn.dataset.correct==="true") btn.classList.add("correct");
+    btn.disabled=true;
+  });
+  nextBtn.style.display="block";
+}
+
+skipBtn.onclick = ()=>{
+  if(score < 20) return;
+  clearInterval(timer);
+  score -= 20;
+  score += 4;
+  updateScore();
+  nextBtn.style.display="block";
+  Array.from(answerButtons.children).forEach(btn=> btn.disabled=true);
+};
+
+function updateProgress(){ progressBar.style.width = (currentQuestionIndex/questions.length)*100 + "%"; }
+
+function showScore(){
+  resetState();
+  questionEl.innerText = `Final Points: ${score}`;
+  nextBtn.innerText="Restart";
+  nextBtn.style.display="block";
+}
+
+nextBtn.onclick = ()=>{
+  if(nextBtn.innerText === "Restart"){
+    startQuiz(false);
+    nextBtn.innerText = "Next";
+    return;
+  }
+  currentQuestionIndex++;
+  if(currentQuestionIndex < questions.length) showQuestion();
+  else showScore();
+};
+
+
+toggleIcon.onclick = ()=>{
+  if(quizMode.style.display !== "none"){
+    quizMode.style.display = "none";
+    teacherMode.style.display = "block";
+    toggleIcon.innerText = "🎓";
+    renderList();
+  } else {
+    if(questions.length === 0){ alert("Add at least one question."); return; }
+    teacherMode.style.display = "none";
+    quizMode.style.display = "block";
+    toggleIcon.innerText = "⚙️";
+    startQuiz(false);
+  }
+};
+
+function renderList(){
+  const list = document.getElementById("question-list");
+  list.innerHTML="";
+  questions.forEach((q,i)=>{
+    const div=document.createElement("div");
+    div.innerHTML = q.question + " <button onclick='deleteQ("+i+")'>❌</button>";
+    list.appendChild(div);
+  });
+}
+
+window.deleteQ = function(i){
+  questions.splice(i,1);
+  localStorage.setItem("questions", JSON.stringify(questions));
+  renderList();
+}
+
+document.getElementById("add-question").onclick = ()=>{
+  const qText = document.getElementById("q-input").value.trim();
+  const opts = document.querySelectorAll(".opt");
+  const correctIndex = document.getElementById("correct-index").value - 1;
+
+  if(!qText) return alert("Enter question");
+
+  let answers=[]; let filled=true;
+  opts.forEach((o,i)=>{
+    if(!o.value.trim()) filled=false;
+    answers.push({text:o.value, correct:i===correctIndex});
+  });
+
+  if(!filled) return alert("Fill all options");
+  if(correctIndex<0||correctIndex>3) return alert("Correct must be 1-4");
+
+  questions.push({question:qText, answers});
+  localStorage.setItem("questions", JSON.stringify(questions));
+
+  document.getElementById("q-input").value="";
+  opts.forEach(o=>o.value="");
+  document.getElementById("correct-index").value="";
+
+  renderList();
+};
+
+document.getElementById("set-time").onclick = ()=>{
+  const min = parseInt(document.getElementById("min-input").value) || 0;
+  const sec = parseInt(document.getElementById("sec-input").value) || 0;
+
+  const total = min*60 + sec;
+  if(total <= 0) return alert("Enter valid time");
+
+  questionTime = total;
+  localStorage.setItem("questionTime", questionTime);
+  alert("Time updated!");
+};
+
+startQuiz(true);
+</script>
+</body>
+</html>
